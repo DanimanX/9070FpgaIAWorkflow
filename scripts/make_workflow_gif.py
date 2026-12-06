@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
 """Usage: python3 -I scripts/make_workflow_gif.py  (needs Pillow, ffmpeg, Roboto + JetBrains Mono fonts)
 
-Generate an animated workflow GIF for 9070FpgaIAWorkflow: RustingStrata (Qwen3.6-35B-A3B) + Hermes + Codewhale + Claude,
-plus a benchmark scene against the previous Strata + Inkling-2-Mini SQ-15 minion."""
+Generate an animated workflow GIF for 9070FpgaIAWorkflow: RustingStrata 1.6.0 (Qwen4-35B-A3B) + Hermes + Codewhale + Claude,
+plus a scene with the Qwen4 numbers measured on this machine. Usage tutorial: scripts/make_usage_gif.py."""
 import math
 import os
 import subprocess
@@ -116,7 +116,7 @@ SCENES = [
     },
     {
         "step": "STEP 2 / 5 — LOCAL FAST PATH (RUSTINGSTRATA, VULKAN)",
-        "caption": "RustingStrata serves Qwen3.6-35B-A3B (:8080/v1, 128K ctx, ~110-120 tok/s) to Claude (ask) & Hermes (oneshot).",
+        "caption": "RustingStrata serves Qwen4-35B-A3B (:8080/v1, 128K ctx, MTP 2, ~95-130 tok/s) to Claude (ask) & Hermes (oneshot).",
         "active": {"claude", "hermes", "strata"},
         "pulses": [("claude_strata", ACCENT_STRATA), ("hermes_strata", ACCENT_HERMES), ("dev_hermes", ACCENT_HERMES)],
     },
@@ -133,18 +133,20 @@ SCENES = [
         "pulses": [("claude_tools", ACCENT_TOOLS), ("cw_tools", ACCENT_TOOLS)],
     },
     {
-        "step": "STEP 5 / 5 — WHY RUSTINGSTRATA (MEASURED 2026-11-26, SAME SCRIPT)",
+        "step": "STEP 5 / 5 — QWEN4-35B-A3B ON THE RX 9070 XT (SERVE.LOG 2026-12-06)",
         "caption": None,
         "active": {"strata"},
         "pulses": [],
     },
 ]
 
-BENCH = [  # (label, before Inkling SQ-15, after RustingStrata Vulkan) in tok/s
-    ("Decode, short prompt", 71, 129),
-    ("Decode after ~7.5k-token prompt", 51, 122),
+BENCH = [  # (label, Qwen3.6 on RustingStrata 1.3.7, Qwen4 on 1.6.0): median tok/s of real API runs, 128K q8
+    # Qwen3.6: apibench ~7.3k-token prompt (decode 89/112/114, prefill ~1580). Qwen4: serve.log 2026-12-06,
+    # 9-13k-token prompts (decode 109/129/121/95/96, prefill 1437/1501/1478/1537). Prefill bars are /10.
+    ("Decode after a long prompt", 112, 109),
+    ("Prefill of that prompt (x10)", 158, 149),
 ]
-BENCH_MAX = 140.0
+BENCH_MAX = 170.0
 
 
 def draw_bench(draw, t):
@@ -153,11 +155,11 @@ def draw_bench(draw, t):
     y = 548
     for label, before, after in BENCH:
         text(draw, (x_lab, y + 2), label, fnt(FONT_REG, 13), fill=TEXT)
-        for j, (val, col, name) in enumerate(((before, MUTED, "Inkling SQ-15 (Strata)"), (after, ACCENT_STRATA, "Qwen3.6 (RustingStrata)"))):
+        for j, (val, col, name) in enumerate(((before, MUTED, "Qwen3.6 (1.3.7, MTP 0)"), (after, ACCENT_STRATA, "Qwen4 (1.6.0, MTP 2)"))):
             yy = y + j * 17
             w = bar_w * (val / BENCH_MAX) * grow
             rrect(draw, (x_bar, yy, x_bar + max(w, 6), yy + 12), 4, col)
-            text(draw, (x_bar + max(w, 6) + 8, yy - 1), f"{val * grow:.0f} tok/s  {name}", fnt(FONT_MONO, 11), fill=col)
+            text(draw, (x_bar + max(w, 6) + 8, yy - 1), (f"{val * grow * 10:.0f}" if "Prefill" in label else f"{val * grow:.0f}") + f" tok/s  {name}", fnt(FONT_MONO, 11), fill=col)
         y += 44
 
 
@@ -167,7 +169,7 @@ def render_frame(scene_idx, t_in_scene):
 
     # Header
     text(draw, (36, 24), "9070FpgaIAWorkflow — Hybrid Local & Cloud AI Architecture", fnt(FONT_BOLD, 24), fill=TEXT)
-    text(draw, (36, 56), "AMD RX 9070 XT (16 GB VRAM) + 64 GB DDR5  |  RustingStrata Qwen3.6-35B-A3B + Hermes + Codewhale + Claude Code", fnt(FONT_REG, 13), fill=MUTED)
+    text(draw, (36, 56), "AMD RX 9070 XT (16 GB VRAM) + 64 GB DDR5  |  RustingStrata Qwen4-35B-A3B + Hermes + Codewhale + Claude Code", fnt(FONT_REG, 13), fill=MUTED)
 
     sc = SCENES[scene_idx]
     act = sc["active"]
@@ -215,12 +217,12 @@ def render_frame(scene_idx, t_in_scene):
 
     draw_card(
         draw, strata_box,
-        "RustingStrata 1.3.7", "Qwen3.6-35B-A3B Q4_K_XL  ·  :8080/v1",
+        "RustingStrata 1.6.0", "Qwen4-35B-A3B Q4_K_XL (2 shards)  ·  :8080/v1",
         [
-            "• ~6.5k/10.2k experts in VRAM + CPU experts · 0.2 GB RAM",
-            "• ~110–120 tok/s · 128K ctx (KV q8) · prompt cache",
+            "• ~5.1k/10.5k experts in VRAM + CPU · n-gram shard in RAM",
+            "• ~95–130 tok/s · MTP 2 · 128K ctx (KV q8) · prompt cache",
             "• --sum / --rtl / --iac / --rust / --review",
-            "• thinking off (ask) | low (Hermes/CW), max_tok>=4096",
+            "• effort: off (ask) | --think high | --xhigh | low (agents)",
         ],
         ACCENT_STRATA, active=("strata" in act), badge="VULKAN"
     )
@@ -280,10 +282,10 @@ def render_frame(scene_idx, t_in_scene):
 
     # Footer hardware rule bar
     if not sc["caption"]:
-        text(draw, (58, 636), "A/B at 32K. Now 128K ctx (KV q8): ~110-120 tok/s, 81 tok/s after a 120K-token prompt. Fallback: STRATA_ENGINE=inkling", fnt(FONT_MONO, 11), fill=MUTED, anchor="ls")
+        text(draw, (58, 636), "Qwen4: MTP drafts ~66-77% accepted, expert hit rate 91-97%, calibrate 159 tok/s. Fallback: STRATA_ENGINE=inkling", fnt(FONT_MONO, 11), fill=MUTED, anchor="ls")
         return img.resize((W, H), Image.Resampling.LANCZOS).convert("RGB")
     text(draw, (58, 592), "SAFETY RULE:  strata-local stop before Quartus compiles  |  --parallel 1 (1 local request at a time)  |  Never trust unverified local drafts", fnt(FONT_MONO, 12), fill=ACCENT_CW)
-    text(draw, (58, 616), "MEASURED 2026-11-26:  RustingStrata Vulkan 92-129 tok/s vs Inkling SQ-15 69-73 tok/s (same script); no GPU resets, clean dmesg.", fnt(FONT_MONO, 11), fill=MUTED)
+    text(draw, (58, 616), "QWEN4 2026-12-06:  ~95-130 tok/s decode, ~1.5k tok/s prefill, MTP 2 (~70% accepted). How to use it: strata-local-usage.gif", fnt(FONT_MONO, 11), fill=MUTED)
 
     return img.resize((W, H), Image.Resampling.LANCZOS).convert("RGB")
 

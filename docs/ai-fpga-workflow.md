@@ -1,17 +1,21 @@
 # Hybrid openFPGA + Intel Quartus Prime Development Workflow
 
-Agent-assisted development architecture where **Claude Code** acts as the lead architect, offloading bounded reading, summaries, structural RTL inventory, and boilerplate to **[RustingStrata](https://github.com/RustingStudio/RustingStrata)** (**`Qwen3.6-35B-A3B UD-Q4_K_XL`** on the **RX 9070 XT 16 GB** via **Vulkan**, `1.3.7`), running **Hermes Agent** or `codewhale --profile strata` for bounded local tool-calling, escalating timing/protocol reasoning and autonomous multi-file tasks (>128K context) to **`codewhale`** (`deepseek-flash`), and running local toolchains (**Verilator / Icarus Verilog / Questa / Intel Quartus Prime**) on **64 GB DDR5 RAM**.
+Agent-assisted development architecture where **Claude Code** acts as the lead architect, offloading bounded reading, summaries, structural RTL inventory, and boilerplate to **[RustingStrata](https://github.com/RustingStudio/RustingStrata)** (**`Qwen4-35B-A3B UD-Q4_K_XL`** on the **RX 9070 XT 16 GB** via **Vulkan**, `1.6.0`), running **Hermes Agent** or `codewhale --profile strata` for bounded local tool-calling, escalating timing/protocol reasoning and autonomous multi-file tasks (>128K context) to **`codewhale`** (`deepseek-flash`), and running local toolchains (**Verilator / Icarus Verilog / Questa / Intel Quartus Prime**) on **64 GB DDR5 RAM**.
 
 ---
 
 ## 1. Integration Architecture (`Claude Code + RustingStrata + Hermes + codewhale`)
 
-**RustingStrata** serves **`Qwen3.6-35B-A3B`** (128K context, alias `qwen3.6-35b-a3b`) with ~6.5k of 10.2k MoE experts resident in VRAM and the rest computed on the CPU (~0.2 GB process RAM + ~21 GB reclaimable page cache), at **~110–120 tok/s** decode. It replaced Strata + `Inkling-2-Mini SQ-15` on 2026-11-26 after a same-method A/B ([README benchmark](../README.md#benchmark-rustingstrata-vs-strata-on-the-rx-9070-xt)); Inkling remains as fallback (`STRATA_ENGINE=inkling`).
+**RustingStrata** serves **`Qwen4-35B-A3B`** (128K context, alias `qwen4-35b-a3b`) with ~5.1k of 10.5k MoE experts resident in VRAM and the rest computed on the CPU (GGUF in 2 shards: the 11.5 GB n-gram table stays in RAM, the rest is reclaimable page cache), built-in MTP (2 drafts, ~70 % accepted), at **~95–130 tok/s** decode and ~1.5k tok/s prefill. Qwen4 replaced Qwen3.6 on 2026-12-06 (RustingStrata 1.6.0); RustingStrata itself replaced Strata + `Inkling-2-Mini SQ-15` on 2026-11-26 after a same-method A/B ([README benchmark](../README.md#benchmark-rustingstrata-vs-strata-on-the-rx-9070-xt)); Inkling remains as fallback (`STRATA_ENGINE=inkling`).
 
 > [!IMPORTANT]
-> **Structural-Only Boundary for Local Models:** The local minion (`Qwen3.6-35B-A3B` on RustingStrata, or the Inkling fallback) is used **only** for summaries, structural/inventory work, boilerplate, and first-pass reviews. It must **not** be used for timing, cycle-by-cycle behaviour of registered logic, clock/phase reasoning, or bus protocols. All timing/protocol reasoning routes to `codewhale` (`deepseek-flash`) or Claude Code.
+> **Structural-Only Boundary for Local Models:** The local minion (`Qwen4-35B-A3B` on RustingStrata, or the Inkling fallback) is used **only** for summaries, structural/inventory work, boilerplate, and first-pass reviews. It must **not** be used for timing, cycle-by-cycle behaviour of registered logic, clock/phase reasoning, or bus protocols. All timing/protocol reasoning routes to `codewhale` (`deepseek-flash`) or Claude Code.
 
 ![Strata Hybrid AI Workflow](./assets/strata-hybrid-workflow.gif)
+
+How to use the minion day to day (`status` → `start` → `ask -f` → effort → verify → `stop`):
+
+![How to use strata-local](./assets/strata-local-usage.gif)
 
 ```mermaid
 flowchart LR
@@ -19,7 +23,7 @@ flowchart LR
     Dev -->|"hermes chat --oneshot (128K ctx)"| Hermes["Hermes Agent<br/>:8080/v1 (reasoning=low)"]
 
     subgraph LocalGPU["Local Inference - RX 9070 XT (16 GB VRAM)"]
-        Strata["RustingStrata 1.3.7 Vulkan: Qwen3.6-35B-A3B<br/>(daily minion: FPGA / IaC / Rust VST, 128K ctx, ~6.5k/10.2k experts in VRAM)"]
+        Strata["RustingStrata 1.6.0 Vulkan: Qwen4-35B-A3B<br/>(daily minion: FPGA / IaC / Rust VST, 128K ctx, ~5.1k/10.5k experts in VRAM)"]
     end
 
     subgraph CloudAPI["Remote Escalation"]
@@ -51,14 +55,14 @@ sequenceDiagram
     actor Dev as Developer
     participant Hermes as Hermes Agent (128K)
     participant Claude as Claude Code (Architect)
-    participant Strata as RustingStrata (Qwen3.6-35B-A3B)
+    participant Strata as RustingStrata (Qwen4-35B-A3B)
     participant CW as codewhale (deepseek-flash)
     participant Tools as Verilator / Quartus / terraform / cargo
 
     opt Direct Hermes Agent session
         Dev->>Hermes: Runs hermes chat --oneshot (128K context, reasoning=low)
-        Hermes->>Strata: OpenAI API (:8080/v1, qwen3.6-35b-a3b)
-        Strata-->>Hermes: Response (~110-120 tok/s)
+        Hermes->>Strata: OpenAI API (:8080/v1, qwen4-35b-a3b)
+        Strata-->>Hermes: Response (~95-130 tok/s)
     end
 
     Dev->>Claude: Requests RTL, IaC or Rust VST change, or build
@@ -104,7 +108,7 @@ flowchart TD
     Dev --> Claude{"Claude Code (AGENTS.md + hybrid-local-ai)"}
 
     Claude -->|"Timing / Cycle Trace / Bus Protocols / TB Checks / CDC / .sta.rpt / .sdc / >128K"| Arch["Claude Code + codewhale (deepseek-flash)"]
-    Claude -->|"Bounded task, Strata ACTIVE: summaries / RTL inventory / IaC / Rust (with -f context) / reviews"| Strata["RustingStrata - Qwen3.6-35B-A3B (Vulkan, ~110-120 tok/s, 128K)"]
+    Claude -->|"Bounded task, Strata ACTIVE: summaries / RTL inventory / IaC / Rust (with -f context) / reviews"| Strata["RustingStrata - Qwen4-35B-A3B (Vulkan, ~95-130 tok/s, 128K)"]
 
     Arch --> Code["Source: rtl/*.sv | core.json | .sdc | .qsf | *.tf | Helm | src/*.rs"]
     Strata --> Code
@@ -135,7 +139,7 @@ flowchart TD
 
 | Component | Allocated Resource | Role in Pipeline |
 | :--- | :--- | :--- |
-| **AMD RX 9070 XT (16 GB)** | ~15.5 GB VRAM | **RustingStrata** (`Qwen3.6-35B-A3B`, ~6.5k of 10.2k experts + q8 KV 1.36 GB in VRAM, 128K ctx) via `strata-local`, Hermes Agent, or `codewhale --profile strata` |
+| **AMD RX 9070 XT (16 GB)** | ~15.7 GB VRAM | **RustingStrata** (`Qwen4-35B-A3B`, ~5.1k of 10.5k experts + q8 KV 1.36 GB in VRAM, 128K ctx) via `strata-local`, Hermes Agent, or `codewhale --profile strata` |
 | **Intel i7-14700KF / i9-14900K** | CPU Compute | CPU-side MoE experts while the minion runs; RTL simulation (Verilator/Questa) and Quartus Place & Route |
-| **64 GB DDR5 RAM** | ~0.2 GB + ~21 GB reclaimable page cache (GGUF) | Free for Quartus once the cache is reclaimed; still stop the minion before Quartus compiles |
+| **64 GB DDR5 RAM** | ~11.5 GB n-gram shard + ~24 GB reclaimable page cache (GGUF) | Free for Quartus once the cache is reclaimed; still stop the minion before Quartus compiles |
 | **Claude Code + `codewhale`** | Remote API | Lead architecture, CDC, `.sdc`, `.sta.rpt` / `.fit.rpt` analysis, and multi-file edits (`deepseek-flash`) |
